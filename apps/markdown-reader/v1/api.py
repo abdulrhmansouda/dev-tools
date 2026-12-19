@@ -2,7 +2,7 @@
 
 Loaded by DevTools/server.py and mounted under /markdown-reader/api/.
 
-    GET tree                -> every .md file (path, size, mtime, title)
+    GET tree                -> every .md file (path, size, mtime, title), and the branch's changed ones
     GET file?path=<rel>     -> raw Markdown of one file
     GET raw?path=<rel>      -> an image referenced by a doc (png, jpg, svg ...)
     GET search?q=<text>     -> full-text search with line snippets
@@ -74,6 +74,42 @@ def first_heading(path: Path) -> str:
     return ""
 
 
+BASE_CANDIDATES = ("main", "master", "develop", "origin/main", "origin/master", "origin/develop")
+
+
+def branch_changes(path: Path):
+    """The Markdown files this branch changed: committed since it left its base branch, plus
+    uncommitted and untracked ones. None when the folder is not a git repo."""
+    def g(*args):
+        return core.git(path, *args)
+
+    try:
+        branch = g("rev-parse", "--abbrev-ref", "HEAD").strip()
+    except core.GitError:
+        return None
+    # The base is the candidate the branch left most recently (fewest own commits since), so a
+    # stale local master loses to a fresher origin/master the branch has merged since.
+    base, start, ahead = None, "HEAD", None
+    for name in BASE_CANDIDATES:
+        if name == branch:
+            continue
+        try:
+            mb = g("merge-base", name, "HEAD").strip()
+            n = int(g("rev-list", "--count", f"{mb}..HEAD").strip())
+        except (core.GitError, ValueError):
+            continue  # no such branch, or unrelated histories
+        if ahead is None or n < ahead:
+            base, start, ahead = name, mb, n
+    try:
+        # Against the working tree, so uncommitted edits count too; deleted files are left out.
+        changed = g("diff", "--name-only", "--relative", "--diff-filter=d", start, "--").splitlines()
+        changed += g("ls-files", "--others", "--exclude-standard").splitlines()
+    except core.GitError:
+        return None
+    paths = sorted({p for p in changed if p.lower().endswith((".md", ".markdown"))})
+    return {"name": branch, "base": base, "changed": paths}
+
+
 def tree(req, query):
     repo = core.active_repo()
     base = Path(repo["path"]).resolve()
@@ -86,7 +122,8 @@ def tree(req, query):
             "mtime": int(st.st_mtime),
             "title": first_heading(p),
         })
-    req.send_json({"repo": repo["id"], "root": repo["name"], "path": str(base), "files": files})
+    req.send_json({"repo": repo["id"], "root": repo["name"], "path": str(base), "files": files,
+                   "branch": branch_changes(base)})
 
 
 def file(req, query):

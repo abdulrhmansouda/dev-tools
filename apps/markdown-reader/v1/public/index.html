@@ -121,6 +121,11 @@
           <svg viewBox="0 0 24 24"><path d="M4 5h16l-6 8v6l-4-2v-4z"/></svg>
           <input id="filter" type="search" placeholder="Filter files…" autocomplete="off">
         </div>
+        <label class="branch-only" id="branch-only-wrap" hidden>
+          <input type="checkbox" id="branch-only">
+          <span>Only changed on this branch</span>
+          <small id="branch-count"></small>
+        </label>
         <div class="sidebar-tools">
           <span id="file-count"></span>
           <button class="link-btn" id="expand-all">Expand</button>
@@ -194,6 +199,7 @@
     <ul>
       <li>Pick a repo in the repo switcher at the top.</li>
       <li>Open a doc from the file tree on the left, or search: <kbd>Ctrl K</kbd> by name, <kbd>Ctrl Shift F</kbd> in the text.</li>
+      <li><b>Only changed on this branch</b> hides every doc except the ones the current branch added or changed since it left <code>main</code> / <code>master</code> / <code>develop</code>, uncommitted and new files included.</li>
     </ul>
     <h3>Reading</h3>
     <ul>

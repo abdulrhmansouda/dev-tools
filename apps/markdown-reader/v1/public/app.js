@@ -48,6 +48,9 @@
     recent: [],
     showRaw: false,
     highlight: '',
+    branch: null,       // {name, base, changed: [paths]} from api/tree; null outside git
+    changed: new Set(), // the branch's changed .md files that are in the tree
+    branchOnly: false,  // the "Only changed on this branch" check, kept per repo
   };
 
   // ---------------------------------------------------------------- settings
@@ -153,8 +156,11 @@
 
   function renderTree() {
     const q = $('#filter').value.trim().toLowerCase();
+    const branchOnly = state.branchOnly && !!state.branch;
+    const pool = branchOnly ? state.files.filter((f) => state.changed.has(f.path)) : state.files;
     const match = (f) => !q || f.path.toLowerCase().includes(q) || (f.title || '').toLowerCase().includes(q);
-    const files = state.files.filter(match);
+    const files = pool.filter(match);
+    const narrowed = q || branchOnly;
     const tree = buildTree(files);
     state.order = [];
 
@@ -176,16 +182,29 @@
         html += `<li><button class="node file${active}" data-path="${esc(f.path)}" title="${esc(f.path)}">${ICON.file}<span class="label">${highlightText(basename(f.path), q)}</span></button></li>`;
       }
       for (const d of sortDirs(node)) {
-        const open = q || state.expanded.has(d.path);
+        const open = narrowed || state.expanded.has(d.path);
         const inner = renderNode(d);
         html += `<li class="${open ? '' : 'collapsed'}"><button class="node dir" data-dir="${esc(d.path)}">${ICON.chev}${ICON.folder}<span class="label">${highlightText(d.name, q)}</span><span class="count">${countFiles(d)}</span></button>${inner}</li>`;
       }
       return html + '</ul>';
     };
 
-    $('#tree').innerHTML = files.length ? renderNode(tree) : '<p class="loading">No files match.</p>';
-    $('#file-count').textContent = q ? `${files.length} of ${state.files.length} files` : `${state.files.length} files`;
-    if (q) state.order = state.files.map((f) => f.path); // keep pager stable while filtering
+    const empty = branchOnly && !q && !pool.length ? 'No Markdown files changed on this branch.' : 'No files match.';
+    $('#tree').innerHTML = files.length ? renderNode(tree) : `<p class="loading">${empty}</p>`;
+    $('#file-count').textContent = narrowed ? `${files.length} of ${state.files.length} files` : `${state.files.length} files`;
+    if (q) state.order = pool.map((f) => f.path); // keep pager stable while filtering
+  }
+
+  // The branch check: shown only in a git repo, with the branch's changed doc count.
+  function renderBranchOnly() {
+    const b = state.branch;
+    $('#branch-only-wrap').hidden = !b;
+    if (!b) return;
+    $('#branch-only').checked = state.branchOnly;
+    $('#branch-count').textContent = state.changed.size;
+    $('#branch-only-wrap').title = b.base
+      ? `Docs that ${b.name} added or changed since it left ${b.base}, uncommitted and new files included`
+      : `No main / master / develop branch found: only uncommitted and new docs on ${b.name}`;
   }
 
   function expandTo(path) {
@@ -636,6 +655,13 @@
     state.expanded = new Set(store.get(state.repo + '.expanded', []));
     state.favorites = store.get(state.repo + '.favorites', []);
     state.recent = store.get(state.repo + '.recent', []);
+    state.branchOnly = store.get(state.repo + '.branchOnly', false);
+  }
+
+  function setBranch(branch) {
+    state.branch = branch || null;
+    state.changed = new Set((branch ? branch.changed : []).filter((p) => state.byPath.has(p)));
+    renderBranchOnly();
   }
 
   // Re-read the current doc and the file list in place: no page reload, so focus mode,
@@ -654,6 +680,7 @@
       ]);
       setRepo(tree);
       setFiles(tree.files);
+      setBranch(tree.branch);
       if (!path) { showWelcome(); toast('Refreshed'); return; }
       if (state.current !== path) return; // user opened another doc meanwhile
       const changed = data.content !== state.content;
@@ -1013,6 +1040,12 @@
 
     let filterTimer;
     $('#filter').addEventListener('input', () => { clearTimeout(filterTimer); filterTimer = setTimeout(renderTree, 80); });
+    $('#branch-only').addEventListener('change', (e) => {
+      state.branchOnly = e.target.checked;
+      store.set(state.repo + '.branchOnly', state.branchOnly);
+      renderTree();
+      markActiveInTree();
+    });
     $('#filter').addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { $('#filter').value = ''; renderTree(); markActiveInTree(); $('#filter').blur(); }
       if (e.key === 'Enter') { const first = $('#tree .node.file'); if (first) openFile(first.dataset.path); }
@@ -1166,6 +1199,7 @@
       const tree = await api('api/tree');
       setRepo(tree);
       setFiles(tree.files);
+      setBranch(tree.branch);
     } catch (e) {
       $('#doc').innerHTML = `<h1>Cannot reach the reader server</h1><p>Start it with <code>python3 DevTools/server.py</code> (${esc(e.message)}).</p>`;
       return;

@@ -137,6 +137,10 @@ body.no-toc .toc { display: none; }
 .filter { display: flex; align-items: center; gap: 6px; padding: 0 8px; height: 34px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text-faint); }
 .filter:focus-within { border-color: var(--accent); }
 .filter input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
+.branch-only { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--text-soft); cursor: pointer; user-select: none; }
+.branch-only[hidden] { display: none; }
+.branch-only input { margin: 0; accent-color: var(--accent); cursor: pointer; }
+.branch-only small { margin-left: auto; color: var(--text-faint); }
 .sidebar-tools { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--text-faint); }
 .sidebar-tools span { flex: 1; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 12px; }
