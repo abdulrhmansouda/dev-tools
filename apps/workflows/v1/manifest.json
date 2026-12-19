@@ -2,6 +2,7 @@
   "name": "Workflows",
   "version": "v1",
   "description": "Design agent workflows as nested flowcharts; export / import them as Markdown",
+  "group": "Design & think",
   "idea": "Abdulrahman Souda",
   "author": "Abdulrahman Souda",
   "changes": "First version.",

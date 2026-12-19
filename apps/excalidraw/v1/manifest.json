@@ -2,6 +2,7 @@
   "name": "Excalidraw",
   "version": "v1",
   "description": "Hand-drawn whiteboard: sketch flows, ideas and architecture",
+  "group": "Design & think",
   "idea": "Abdulrahman Souda",
   "author": "Abdulrahman Souda",
   "changes": "First version.",

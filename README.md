@@ -4,7 +4,7 @@ Small apps for your daily development work, all running on your own machine from
 
 **The idea**
 
-- **One home page** of app icons (like a phone's home screen or Odoo's main menu). Each app does one job well and lives on its own in `apps/<id>/`.
+- **One home page** of app icons (like a phone's home screen or Odoo's main menu), grouped by what they're for: Read & review, Design & think, Run. Each app does one job well and lives on its own in `apps/<id>/`.
 - **One active repo** for every app, picked in the repo switcher; git worktrees show up under their repo.
 - **Local and private**: no install (Python 3 stdlib only), no account, no cloud. Your setup lives in git-ignored `data/` folders, so one clone serves work and personal projects.
 - **Easy to grow**: drop a folder with a `manifest.json` into `apps/`, restart, and its icon appears.
@@ -78,7 +78,7 @@ Each app lives its own life in `apps/<id>/`. It shares nothing with the other ap
 ```
 apps/<id>/
   v1/               the app's code, one folder per version
-    manifest.json   {"name", "version": "v1", "description", "idea", "author", "changes", "color", "icon": "icon.svg", "order"}
+    manifest.json   {"name", "version": "v1", "description", "group", "idea", "author", "changes", "color", "icon": "icon.svg", "order"}
     public/         the app's pages, served at /<id>/ (index.html, css, js, icon.svg)
     api.py          optional: ROUTES = {"name": fn(req, query)}, served at /<id>/api/<name>
     migrations/     0001_init.sql, 0002_....py: the SQLite schema of data/app.db
@@ -88,6 +88,7 @@ apps/<id>/
 ```
 
 - `idea` is who had the idea, `author` who built it, `changes` what this version changed (shown in the App Manager).
+- `group` is the heading the app sits under on the home page, by what it's for: `Read & review`, `Design & think` or `Run` (a new name makes a new group, after those three).
 - In `api.py`, `import core` for the shared helpers: `core.db(__file__)` (a connection to the app's `app.db`; `write=True` for read-change-write), `core.rows(cursor)`, `core.active_repo()` (the repo to read), `core.git(path, ...)` (read-only git), `core.app_data(__file__)` (the app's `data/` folder, for big files), `core.repo_file(repo, rel)` (a path that cannot leave the repo), `core.HttpError(msg, status)`.
 - A route answers with `req.send_json(data, status=200)` or `req.send_bytes(body, content_type)`; `query` is the parsed query string (`{"key": ["value"]}`). An optional `check()` returns a problem string shown on the app's icon (or `None`).
 - Pages use **relative** URLs (`api/tree`, `app.js`) so they work under `/<id>/`. Link to the home page with `/`.

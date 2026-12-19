@@ -2,6 +2,7 @@
   "name": "Markdown Reader",
   "version": "v1",
   "description": "Read every Markdown doc of the active repo",
+  "group": "Read & review",
   "idea": "Abdulrahman Souda",
   "author": "Abdulrahman Souda",
   "changes": "First version.",

@@ -60,6 +60,10 @@
     .search kbd { font-family: ui-monospace, monospace; font-size: 11px; padding: 1px 6px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; color: var(--text-faint); }
 
     .grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 32px 16px; }
+    /* the home page's sections: Pinned, then one per group (Read & review, Design & think, Run) */
+    .apps { display: flex; flex-direction: column; gap: 36px; max-width: 900px; margin: 0 auto; }
+    .section h2 { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); }
+    .section h2::before, .section h2::after { content: ""; flex: 1; height: 1px; background: var(--border); }
     .app { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 132px; padding: 10px 6px; border-radius: 16px; text-decoration: none; color: var(--text); outline: none; }
     .app .tile {
       position: relative; display: grid; place-items: center; width: 84px; height: 84px; border-radius: 22px;
@@ -118,7 +122,7 @@
       <input id="q" type="search" placeholder="Find an app…" autocomplete="off" autofocus>
       <kbd>Enter</kbd>
     </label>
-    <nav class="grid" id="apps" aria-label="Apps"></nav>
+    <nav class="apps" id="apps" aria-label="Apps"></nav>
   </main>
 
   <footer>Each app lives in <code>DevTools/apps/&lt;name&gt;/&lt;version&gt;/</code> · add one with a <code>manifest.json</code> and restart the server · <a href="/manager/">App manager</a></footer>
@@ -127,11 +131,11 @@
     <p>Dev Tools is a set of small apps for your daily development work, all running on your own machine from one tiny Python server. No install, no account, nothing leaves your computer.</p>
     <h3>The idea</h3>
     <ul>
-      <li><b>One home page</b> of app icons, like a phone's home screen. Each app does one job well.</li>
+      <li><b>One home page</b> of app icons, like a phone's home screen, grouped by what they're for: <b>Read &amp; review</b> (docs, branches), <b>Design &amp; think</b> (drawings, workflows, notebooks) and <b>Run</b> (your projects). Each app does one job well.</li>
       <li><b>One active repo</b> for every app: pick it in the repo switcher at the top and every app reads from it. Git worktrees show up under their repo.</li>
       <li><b>Your data stays yours</b>: repos, settings, notes and drawings are saved in git-ignored <code>data/</code> folders (SQLite databases and files), so one copy serves work and personal projects.</li>
       <li><b>Easy to grow</b>: an app is a folder in <code>apps/</code> with a <code>manifest.json</code>; restart the server and its icon appears.</li>
-      <li><b>You choose when to upgrade</b>: apps come in versions. A new version waits in the <b>App Manager</b> (box icon at the top) until you upgrade. Pin apps there, or with the pin on a tile, to keep them first. Drag a tile to put the apps in your own order.</li>
+      <li><b>You choose when to upgrade</b>: apps come in versions. A new version waits in the <b>App Manager</b> (box icon at the top) until you upgrade. Pin apps there, or with the pin on a tile, to keep them first, in their own Pinned row. Drag a tile to put the apps of a group in your own order.</li>
     </ul>
     <h3>Start</h3>
     <ul>
@@ -160,12 +164,38 @@
       try { localStorage.setItem('devtools.theme', root.dataset.theme); } catch (e) {}
     });
 
+    // The home page's sections, in this order; an app's manifest names its group. A group name not listed
+    // here comes after these, and an app with no group goes under Other.
+    const GROUPS = ['Read & review', 'Design & think', 'Run'];
+    const sectionOf = (a) => (a.pinned ? 'Pinned' : a.group || 'Other');
+    const rankOf = (name) => (name === 'Pinned' ? -1 : GROUPS.includes(name) ? GROUPS.indexOf(name) : name === 'Other' ? 999 : 900);
+
     function render() {
       const q = $('#q').value.trim().toLowerCase();
-      shown = apps.filter((a) => !q || a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q));
+      shown = apps.filter((a) => !q || a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q)
+        || (a.group || '').toLowerCase().includes(q));
       sel = Math.min(sel, Math.max(0, shown.length - 1));
-      $('#apps').innerHTML = shown.length ? shown.map((a, i) => `
-        <a class="app${q && i === sel ? ' sel' : ''}${a.pinned ? ' pinned' : ''}" href="/${encodeURIComponent(a.id)}/" data-id="${esc(a.id)}" draggable="${q ? 'false' : 'true'}" style="--c:${esc(a.color)}" title="${esc(a.problem || a.description)}">
+      if (!shown.length) { $('#apps').innerHTML = '<p class="empty">No app matches.</p>'; return; }
+      if (q) { $('#apps').innerHTML = `<div class="grid">${shown.map((a, i) => tile(a, i === sel)).join('')}</div>`; return; }
+      // No search: one section per group. `apps` is already in your order, so each section keeps it.
+      const sections = new Map();
+      for (const a of shown) {
+        const name = sectionOf(a);
+        if (!sections.has(name)) sections.set(name, []);
+        sections.get(name).push(a);
+      }
+      $('#apps').innerHTML = [...sections].sort((x, y) => rankOf(x[0]) - rankOf(y[0]) || x[0].localeCompare(y[0]))
+        .map(([name, list]) => `
+        <section class="section" aria-label="${esc(name)}">
+          <h2>${esc(name)}</h2>
+          <div class="grid">${list.map((a) => tile(a, false)).join('')}</div>
+        </section>`).join('');
+    }
+
+    function tile(a, selected) {
+      const q = $('#q').value.trim();
+      return `
+        <a class="app${selected ? ' sel' : ''}${a.pinned ? ' pinned' : ''}" href="/${encodeURIComponent(a.id)}/" data-id="${esc(a.id)}" draggable="${q ? 'false' : 'true'}" style="--c:${esc(a.color)}" title="${esc(a.problem || a.description)}">
           <span class="tile">
             ${a.icon ? `<img src="${esc(a.icon)}" alt="">` : `<span class="letter">${esc(a.name[0] || '?')}</span>`}
             ${a.problem ? '<span class="warn">!</span>' : ''}
@@ -174,7 +204,7 @@
           </span>
           <span class="name">${esc(a.name)}</span>
           <span class="desc">${esc(a.problem || a.description)}</span>
-        </a>`).join('') : '<p class="empty">No app matches.</p>';
+        </a>`;
     }
 
     $('#q').addEventListener('input', () => { sel = 0; render(); });
@@ -201,11 +231,11 @@
       load();
     });
 
-    // Drag a tile to put the apps in your order (pinned apps stay first, so a tile moves within its group).
+    // Drag a tile to put the apps in your order; a tile moves within its own section (Pinned, or its group).
     let dragId = null;
     const tileOf = (e) => e.target.closest('.app[data-id]');
     const clearDrop = () => document.querySelectorAll('.drop-before, .drop-after').forEach((el) => el.classList.remove('drop-before', 'drop-after'));
-    const sameGroup = (a, b) => !!a.pinned === !!b.pinned;
+    const sameGroup = (a, b) => sectionOf(a) === sectionOf(b);
     $('#apps').addEventListener('dragstart', (e) => {
       const t = tileOf(e);
       if (!t) return;

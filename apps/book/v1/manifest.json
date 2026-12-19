@@ -2,6 +2,7 @@
   "name": "Book",
   "version": "v1",
   "description": "Notebooks with real pages: write line by line, draw by hand, paste Excalidraw shapes",
+  "group": "Design & think",
   "idea": "Obada Alzidi",
   "author": "Abdulrahman Souda",
   "changes": "First version.",

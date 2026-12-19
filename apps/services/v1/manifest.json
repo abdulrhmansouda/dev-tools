@@ -2,6 +2,7 @@
   "name": "Services",
   "version": "v1",
   "description": "Start, stop and watch the workspace projects (app, database, workers, ...)",
+  "group": "Run",
   "idea": "Abdulrahman Souda",
   "author": "Abdulrahman Souda",
   "changes": "First version.",

@@ -5,7 +5,7 @@
 
 Every folder in apps/ with version folders (v1, v2, ...) is an app; the server runs the installed one:
 
-    apps/<id>/<version>/manifest.json   name, version, description, idea, author, changes, color, icon, order
+    apps/<id>/<version>/manifest.json   name, version, description, group, idea, author, changes, color, icon, order
     apps/<id>/<version>/public/         the app's pages, served at /<id>/
     apps/<id>/<version>/api.py          optional; ROUTES = {"name": fn(req, query)}, served at /<id>/api/<name>
     apps/<id>/<version>/migrations/     the SQLite migrations of apps/<id>/data/app.db
@@ -81,6 +81,7 @@ class App:
             "id": self.id,
             "name": m.get("name", self.id),
             "description": m.get("description", ""),
+            "group": m.get("group", ""),
             "idea": m.get("idea", ""),
             "author": m.get("author", ""),
             "version": self.version,
