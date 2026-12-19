@@ -610,6 +610,7 @@
 
   // ---------------------------------------------------------------- navigation
   function renderDoc(path, data) {
+    if (window.MdrVoice) MdrVoice.stop();   // the blocks being read are about to be replaced
     const file = state.byPath.get(path) || data;
     state.content = data.content;
     const body = renderMarkdown(data.content);
@@ -742,6 +743,7 @@
   }
 
   function setRaw(on) {
+    if (on && window.MdrVoice) MdrVoice.stop();   // read aloud follows the rendered doc, which the raw view hides
     state.showRaw = on;
     $('#raw').hidden = !on;
     $('#doc').hidden = on;
@@ -1134,6 +1136,7 @@
         case 'b': toggleSidebar(); break;
         case 'f': setFocus(!inFocus()); break;
         case 'r': $('#toggle-source').click(); break;
+        case 'p': if (window.MdrVoice && MdrVoice.supported && state.current) MdrVoice.toggle(); break;
         case 'u': refreshDoc(); break;
         case 'z': foldAll(!$$('#doc .md-sec.folded').length); break;
         case 'o': toggleOutline(); break;

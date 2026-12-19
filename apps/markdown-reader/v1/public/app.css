@@ -410,3 +410,31 @@ body.mmd-open { overflow: hidden; }
 .markdown.spotlight .md-sec[data-level="2"] { transition: opacity .25s ease, filter .25s ease; }
 .markdown.spotlight .md-sec[data-level="2"]:not(.spot) { opacity: .38; filter: saturate(.6); }
 .markdown.spotlight .md-sec[data-level="2"]:not(.spot):hover { opacity: .75; }
+
+/* ---------- read aloud ---------- */
+/* the sentence being read, and its word when the voice reports words (CSS Custom Highlight API) */
+::highlight(mdr-voice-sentence) { background-color: var(--accent-soft); }
+::highlight(mdr-voice-word) { background-color: color-mix(in srgb, var(--accent) 32%, transparent); }
+.voice-reading { box-shadow: -10px 0 0 -7px var(--accent); }
+tr.voice-reading { box-shadow: none; outline: 2px solid var(--accent-soft); }
+.voice-bar {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 60;
+  display: flex; align-items: center; gap: 6px; padding: 6px 8px; max-width: calc(100vw - 24px);
+  border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elev); color: var(--text-soft); box-shadow: var(--shadow);
+}
+.voice-bar[hidden] { display: none; }
+.voice-bar button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
+.voice-bar button:hover { background: var(--bg-soft); color: var(--text); }
+.voice-bar button:focus-visible, .voice-bar select:focus-visible, .voice-bar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.voice-bar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.voice-bar .voice-main { width: 40px; height: 40px; background: var(--accent); color: #fff; }
+.voice-bar .voice-main:hover { background: var(--accent); color: #fff; filter: brightness(1.08); }
+.voice-bar .voice-main .i-play { display: none; fill: currentColor; }
+.voice-bar.paused .voice-main .i-play { display: block; }
+.voice-bar.paused .voice-main .i-pause { display: none; }
+.voice-speed { display: flex; align-items: center; gap: 6px; padding: 0 6px; font-size: 12px; }
+.voice-speed input { width: 96px; accent-color: var(--accent); }
+.voice-speed output { min-width: 34px; font-variant-numeric: tabular-nums; color: var(--text); }
+.voice-bar select { max-width: 190px; height: 30px; padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 12px; }
+body.voice-on .toast { bottom: 80px; }
+@media (max-width: 640px) { .voice-speed span, .voice-bar select { display: none; } }
