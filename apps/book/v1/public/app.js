@@ -21,6 +21,12 @@
 
   const state = {
     colors: [],
+    books: [],           // the shelf: every book (folder: its folder's id, null outside any folder)
+    folders: [],         // every folder: {id, name, parent, created}
+    folder: new URLSearchParams(location.search).get('folder') || null,   // the open folder (Folders view)
+    view: store.get('view', 'folders'),        // folders | all (every book in one list)
+    sort: store.get('sort', 'updated-desc'),
+    renaming: null,      // the folder whose name is being typed
     book: null,          // the open book: {id, name, color, pages: [...]}
     at: 0,               // index of the first page on screen
     active: null,        // the page you last touched (paste and Add page go there)
@@ -32,6 +38,8 @@
     timers: new Map(),   // page id -> pending save
   };
 
+  if (state.folder) state.view = 'folders';
+
   async function call(url, body) {
     const res = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
     const data = await res.json().catch(() => ({}));
@@ -40,12 +48,18 @@
   }
 
   let toastTimer;
-  function toast(text) {
+  function toast(text, action) {
     let t = $('.toast');
     if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.append(t); }
     t.textContent = text;
+    if (action) {
+      const b = document.createElement('button');
+      b.textContent = action.label;
+      b.onclick = () => { t.remove(); action.run(); };
+      t.append(b);
+    }
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.remove(), 3200);
+    toastTimer = setTimeout(() => t.remove(), action ? 7000 : 3200);
   }
 
   const status = (text) => { $('#status').textContent = text; };
@@ -78,47 +92,388 @@
   });
 
   // ---------------------------------------------------------------- shelf
+  // Works like the galleries of Excalidraw and Workflows: folders (or all books in one list), sorting, search,
+  // drag onto a folder, "Move to a folder" and right-click menus. Here a folder can also hold folders.
+  const folderOf = (id) => state.folders.find((f) => f.id === id);
+  const bookOf = (id) => state.books.find((b) => b.id === id);
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const openFolderHere = () => (state.view === 'folders' ? state.folder : null);
+  const shelfUrl = (folder) => (folder ? `./?folder=${encodeURIComponent(folder)}` : './');
+
+  // The folders from the top down to `id`: [Study, DB].
+  function folderPath(id) {
+    const path = [];
+    for (let f = folderOf(id); f && path.length < 100; f = folderOf(f.parent)) path.unshift(f);
+    return path;
+  }
+  const pathName = (id) => folderPath(id).map((f) => f.name).join(' / ');
+  const isInside = (id, folder) => folderPath(id).some((f) => f.id === folder);   // `folder` itself counts
+
+  const booksIn = (id) => state.books.filter((b) => (b.folder || null) === id);
+  const foldersIn = (id) => state.folders.filter((f) => (f.parent || null) === id);
+  const booksUnder = (id) => state.books.filter((b) => isInside(b.folder, id));   // at any depth
+
+  // Sorting: a book by when you last wrote in it, its creation, name or pages; a folder by the newest book in it.
+  const bookUpdated = (b) => b.last_written || b.created;
+  const folderUpdated = (f) => { const books = booksUnder(f.id); return books.length ? Math.max(...books.map(bookUpdated)) : f.created; };
+  function sorted(items, isFolder) {
+    const [key, dir] = state.sort.split('-');
+    const val = (x) => (key === 'created' ? x.created
+      : key === 'size' ? (isFolder ? booksUnder(x.id).length : x.pages)
+      : isFolder ? folderUpdated(x) : bookUpdated(x));
+    const sign = dir === 'asc' ? 1 : -1;
+    return [...items].sort((a, b) => sign * (key === 'name' ? collator.compare(a.name, b.name) : val(a) - val(b)) || collator.compare(a.name, b.name));
+  }
+
+  // What a folder holds: "3 books · 1 folder".
+  function holds(id) {
+    const books = booksUnder(id).length, folders = state.folders.filter((f) => f.id !== id && isInside(f.id, id)).length;
+    return [books || !folders ? plural(books, 'book') : '', folders ? plural(folders, 'folder') : ''].filter(Boolean).join(' · ');
+  }
+
   async function loadShelf() {
     const data = await call('api/books');
     state.colors = data.colors;
-    const covers = data.books.map((b) => `
-      <div class="cover${b.direction === 'rtl' ? ' rtl' : ''}" style="--c:${esc(b.color)}" data-open="${esc(b.id)}" tabindex="0" title="Open ${esc(b.name)}">
-        <div class="label"><b dir="auto">${esc(b.name)}</b><small>${b.pages} page${b.pages === 1 ? '' : 's'}${b.written_pages ? ` · ${b.written_pages} written` : ''}</small></div>
-        <div class="when">${esc(ago(b.last_written))}</div>
-        <div class="cover-actions">
-          <button data-rename="${esc(b.id)}" title="Edit: name, side it opens from, cover colour"><svg viewBox="0 0 24 24"><path d="M4 20l4-1 10-10-3-3L5 16z"/></svg></button>
-          <button data-delete="${esc(b.id)}" title="Delete this book"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button>
-        </div>
-      </div>`).join('');
-    $('#covers').innerHTML = covers + '<button class="cover new" id="new-cover">+ New book</button>';
-    $('#covers').dataset.books = JSON.stringify(data.books);
+    state.books = data.books;
+    state.folders = data.folders;
+    if (state.book) return;                                                  // a book was opened meanwhile
+    if (state.folder && !folderOf(state.folder)) return openFolder(null, true);   // deleted meanwhile
+    renderShelf();
   }
 
-  $('#covers').addEventListener('click', async (e) => {
-    const books = JSON.parse($('#covers').dataset.books || '[]');
-    const rename = e.target.closest('[data-rename]');
-    const del = e.target.closest('[data-delete]');
-    if (rename) return bookDialog(books.find((b) => b.id === rename.dataset.rename));
-    if (del) {
-      const b = books.find((x) => x.id === del.dataset.delete);
-      if (!confirm(`Delete "${b.name}" and its ${b.pages} page${b.pages === 1 ? '' : 's'}?\n\nThis cannot be undone.`)) return;
-      await call('api/book-delete', { id: b.id });
-      return loadShelf();
+  const renameInput = (f) => `<input value="${esc(f.name)}" maxlength="120" aria-label="Folder name" data-rename-input>`;
+
+  function bookCard(b, showFolder) {
+    const f = showFolder && folderOf(b.folder);
+    return `
+      <a class="cover${b.direction === 'rtl' ? ' rtl' : ''}" style="--c:${esc(b.color)}" href="?book=${esc(b.id)}" data-id="${esc(b.id)}" draggable="true" title="Open ${esc(b.name)}">
+        <span class="label"><b dir="auto">${esc(b.name)}</b><small>${plural(b.pages, 'page')}${b.written_pages ? ` · ${b.written_pages} written` : ''}</small>
+          ${f ? `<span class="in-folder" title="In the folder ${esc(pathName(f.id))}">${ICONS.folder}<span dir="auto">${esc(f.name)}</span></span>` : ''}</span>
+        <span class="when">${esc(ago(b.last_written))}</span>
+        <span class="cover-actions">
+          <button type="button" data-act="edit" title="Edit: name, side it opens from, cover colour">${ICONS.edit}</button>
+          <button type="button" data-act="move" title="Move to a folder">${ICONS.move}</button>
+          <button type="button" data-act="delete" title="Delete this book">${ICONS.del}</button>
+        </span>
+      </a>`;
+  }
+
+  function folderCard(f) {
+    const books = sorted(booksUnder(f.id), false);
+    const renaming = state.renaming === f.id;
+    const empty = !books.length && !foldersIn(f.id).length;
+    return `
+      <a class="folder" href="${esc(shelfUrl(f.id))}" data-folder="${esc(f.id)}" draggable="${!renaming}">
+        <span class="thumb">${books.length
+          ? books.slice(0, 4).map((b) => `<i class="mini${b.direction === 'rtl' ? ' rtl' : ''}" style="--c:${esc(b.color)}"></i>`).join('')
+          : `<span class="blank">${ICONS.folder}${empty ? 'Empty folder' : ''}</span>`}</span>
+        <span class="info">
+          <span class="name" title="${esc(f.name)}">${ICONS.folder}${renaming ? renameInput(f) : `<span dir="auto">${esc(f.name)}</span>`}</span>
+          <span class="sub">${holds(f.id)}</span>
+        </span>
+        <span class="cover-actions">
+          <button type="button" data-act="rename" title="Rename the folder">${ICONS.edit}</button>
+          <button type="button" data-act="move" title="Move into another folder">${ICONS.move}</button>
+          <button type="button" data-act="delete-folder" title="Delete the folder (its books stay)">${ICONS.del}</button>
+        </span>
+      </a>`;
+  }
+
+  function renderCrumbs() {
+    const path = folderPath(openFolderHere());
+    const f = path.pop();
+    $('#crumbs').hidden = !f;
+    $('#crumbs').innerHTML = !f ? '' : `
+      <a href="./" data-to="" title="Back to all folders (drop a book here to take it out of its folder)">${ICONS.prev}My books</a>
+      ${path.map((p) => `<span class="sep">/</span><a href="${esc(shelfUrl(p.id))}" data-to="${esc(p.id)}" dir="auto">${esc(p.name)}</a>`).join('')}
+      <span class="sep">/</span>
+      <span class="here">${ICONS.folder}${state.renaming === f.id ? renameInput(f) : `<span dir="auto">${esc(f.name)}</span>`}</span>
+      <span class="count">${holds(f.id)}</span>
+      <button type="button" class="btn small" data-act="rename">${ICONS.edit}Rename</button>
+      <button type="button" class="btn small danger" data-act="delete-folder" title="Delete the folder (what it holds moves up one level)">${ICONS.del}Delete folder</button>`;
+    document.title = f ? `${f.name} · Book` : 'Book';
+  }
+
+  function renderShelf() {
+    const here = openFolderHere();
+    const q = $('#q').value.trim().toLowerCase();
+    const matches = (x) => x.name.toLowerCase().includes(q);
+    document.querySelectorAll('#view button').forEach((b) => b.classList.toggle('on', b.dataset.view === state.view));
+    renderCrumbs();
+    const newCard = q ? '' : `<button type="button" class="cover new" data-new>${ICONS.add}New book${here ? ' here' : ''}</button>`;
+    let folders = [], books;
+    if (state.view === 'all') books = state.books.filter(matches);
+    else if (q) {   // searching looks in every folder under the open one
+      folders = state.folders.filter((f) => matches(f) && (!here || (f.id !== here && isInside(f.id, here))));
+      books = (here ? booksUnder(here) : state.books).filter(matches);
+    } else { folders = foldersIn(here); books = booksIn(here); }
+    const showFolder = state.view === 'all' || !!q;
+    const section = q ? 'Books' : here ? 'Books in this folder' : 'Books outside a folder';
+    let note = '';
+    if (q && !folders.length && !books.length) note = 'Nothing matches your search.';
+    else if (here && !folders.length && !books.length) note = 'This folder is empty. Make a new book here, or drag books onto the folder.';
+    $('#covers').innerHTML =
+      (folders.length ? `<h2 class="section">Folders</h2>${sorted(folders, true).map(folderCard).join('')}` : '')
+      + (folders.length && (newCard || books.length) ? `<h2 class="section">${section}</h2>` : '')
+      + newCard + sorted(books, false).map((b) => bookCard(b, showFolder)).join('')
+      + (note ? `<p class="empty">${note}</p>` : '');
+    const input = $('#shelf [data-rename-input]');
+    if (input) { input.focus(); input.select(); }
+  }
+
+  // ---- folders: open, create, rename, delete, move books and folders in and out
+  function openFolder(id, replace) {
+    state.folder = id || null;
+    state.renaming = null;
+    closeMenu();
+    const url = shelfUrl(openFolderHere());
+    if (url !== './' + location.search) history[replace ? 'replaceState' : 'pushState'](null, '', url);
+    renderShelf();
+    $('#shelf').scrollTop = 0;
+  }
+
+  function setView(view) {
+    state.view = view;
+    store.set('view', view);
+    openFolder(state.folder, true);
+  }
+
+  async function newFolder() {
+    try {
+      const f = await call('api/folder-create', { name: 'New folder', parent: openFolderHere() || '' });
+      state.folders.push(f);
+      $('#q').value = '';
+      if (state.view !== 'folders') { state.folder = null; setView('folders'); }
+      state.renaming = f.id;   // name it right away
+      renderShelf();
+    } catch (e) { toast('Could not create the folder: ' + e.message); }
+  }
+
+  function rename(id) { state.renaming = id; renderShelf(); }
+
+  async function finishRename(input, save) {
+    const f = folderOf(state.renaming);
+    state.renaming = null;
+    const name = input.value.trim();
+    if (save && f && name && name !== f.name) {
+      try { Object.assign(f, await call('api/folder-rename', { id: f.id, name })); } catch (e) { toast('Could not rename: ' + e.message); }
     }
-    if (e.target.closest('#new-cover')) return bookDialog();
-    const open = e.target.closest('[data-open]');
-    if (open) openBook(open.dataset.open);
+    if (!state.renaming) renderShelf();   // unless another rename started meanwhile
+  }
+
+  async function deleteFolder(id) {
+    const f = folderOf(id);
+    if (!f) return;
+    const held = booksIn(id).length || foldersIn(id).length;
+    const up = f.parent ? `move up to "${folderOf(f.parent).name}"` : 'stay, outside any folder';
+    if (!confirm(`Delete the folder "${f.name}"?${held ? `\n\nWhat it holds (${holds(id).replace(' · ', ' and ')}) will ${up}.` : ''}`)) return;
+    try {
+      await call('api/folder-delete', { id });
+      if (state.folder === id) openFolder(f.parent, true);
+      await loadShelf();
+      toast(`Folder "${f.name}" deleted`);
+    } catch (e) { toast(e.message); }
+  }
+
+  async function deleteBook(b) {
+    if (!confirm(`Delete "${b.name}" and its ${plural(b.pages, 'page')}? This cannot be undone.`)) return;
+    try { await call('api/book-delete', { id: b.id }); await loadShelf(); } catch (e) { toast(e.message); }
+  }
+
+  // Puts a book, or a folder, in a folder ('' = outside any folder).
+  async function moveTo(id, to) {
+    const folder = folderOf(id), item = folder || bookOf(id);
+    if (!item) return;
+    const from = (folder ? item.parent : item.folder) || '';
+    if (from === (to || '')) return;
+    const send = (target) => (folder ? call('api/folder-move', { id, parent: target }) : call('api/move', { ids: [id], folder: target }));
+    try {
+      await send(to || '');
+      await loadShelf();
+      toast(to ? `"${item.name}" moved to ${folderOf(to).name}` : `"${item.name}" taken out of the folder`, {
+        label: 'Undo',
+        run: async () => { try { await send(from); await loadShelf(); } catch (e) { toast(e.message); } },
+      });
+    } catch (e) { toast('Could not move it: ' + e.message); }
+  }
+
+  // ---- menus: "Move to a folder" and right-click (shift + right-click: the browser's menu)
+  function moveMenu(id, x, y) {
+    const folder = folderOf(id), item = folder || bookOf(id);
+    const cur = (folder ? item.parent : item.folder) || '';
+    const entry = (to, label, icon) => ({ icon, label, on: cur === to, run: () => moveTo(id, to) });
+    openMenu(x, y, [
+      { head: 'Move to' },
+      entry('', 'No folder (My books)', ICONS.book),
+      ...state.folders.filter((f) => !folder || !isInside(f.id, id))   // a folder cannot go inside itself
+        .map((f) => entry(f.id, pathName(f.id), ICONS.folder)).sort((a, b) => collator.compare(a.label, b.label)),
+      '-',
+      { icon: ICONS.add, label: 'New folder…', run: async () => {
+        const name = prompt('Name of the new folder', 'New folder');
+        if (!name || !name.trim()) return;
+        try {
+          const f = await call('api/folder-create', { name, parent: openFolderHere() || '' });
+          state.folders.push(f);
+          await moveTo(id, f.id);
+        } catch (e) { toast(e.message); }
+      } },
+    ]);
+  }
+
+  $('#shelf').addEventListener('contextmenu', (e) => {
+    if (e.shiftKey || e.target.closest('input, select')) return;
+    e.preventDefault();
+    const x = e.clientX, y = e.clientY;
+    const card = e.target.closest('[data-id], [data-folder]');
+    const newTab = (url) => ({ icon: ICONS.copy, label: 'Open in a new tab', run: () => window.open(url, '_blank') });
+    if (card && card.dataset.folder) {
+      const f = folderOf(card.dataset.folder);
+      return openMenu(x, y, [
+        { head: f.name },
+        { icon: ICONS.folder, label: 'Open', run: () => showFolder(f.id) },
+        newTab(shelfUrl(f.id)),
+        '-',
+        { icon: ICONS.add, label: 'New book in this folder', run: () => bookDialog(null, f.id) },
+        { icon: ICONS.edit, label: 'Rename', run: () => rename(f.id) },
+        { icon: ICONS.move, label: 'Move to a folder…', run: () => moveMenu(f.id, x, y) },
+        '-',
+        { icon: ICONS.del, label: 'Delete folder (keeps its books)', danger: true, run: () => deleteFolder(f.id) },
+      ]);
+    }
+    if (card) {
+      const b = bookOf(card.dataset.id), f = folderOf(b.folder);
+      return openMenu(x, y, [
+        { head: b.name },
+        { icon: ICONS.book, label: 'Open', run: () => openBook(b.id, 1, true) },
+        newTab('?book=' + encodeURIComponent(b.id)),
+        ...(f && f.id !== openFolderHere() ? [{ icon: ICONS.folder, label: `Show in ${f.name}`, run: () => showFolder(f.id) }] : []),
+        '-',
+        { icon: ICONS.edit, label: 'Edit…', run: () => bookDialog(b) },
+        { icon: ICONS.move, label: 'Move to a folder…', run: () => moveMenu(b.id, x, y) },
+        '-',
+        { icon: ICONS.del, label: 'Delete this book', danger: true, run: () => deleteBook(b) },
+      ]);
+    }
+    const here = openFolderHere();
+    openMenu(x, y, [
+      { icon: ICONS.add, label: here ? 'New book here' : 'New book', run: () => bookDialog() },
+      { icon: ICONS.folder, label: here ? 'New folder here' : 'New folder', run: newFolder },
+      '-',
+      { icon: ICONS.folder, label: 'Show folders', on: state.view === 'folders', run: () => setView('folders') },
+      { icon: ICONS.book, label: 'Show all books', on: state.view === 'all', run: () => setView('all') },
+      ...(here ? ['-',
+        { icon: ICONS.edit, label: 'Rename this folder', run: () => rename(here) },
+        { icon: ICONS.prev, label: 'Back to all folders', run: () => openFolder(null) }] : []),
+    ]);
   });
-  $('#covers').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset.open) openBook(e.target.dataset.open); });
+  $('#shelf').addEventListener('scroll', closeMenu, { passive: true });
+
+  // Opens a folder from anywhere: also from a search or from All books.
+  function showFolder(id) {
+    state.view = 'folders';
+    store.set('view', state.view);
+    $('#q').value = '';
+    openFolder(id);
+  }
+
+  // ---- clicks and keys
+  $('#shelf').addEventListener('click', (e) => {
+    if (e.target.closest('[data-rename-input]')) return e.preventDefault();
+    if (e.target.closest('[data-new]')) return bookDialog();
+    const card = e.target.closest('[data-id], [data-folder]');
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      e.preventDefault();
+      const id = card ? card.dataset.id || card.dataset.folder : state.folder;   // no card: the buttons next to the path
+      const r = act.getBoundingClientRect();
+      return { edit: () => bookDialog(bookOf(id)), move: () => moveMenu(id, r.right - 230, r.bottom + 6), delete: () => deleteBook(bookOf(id)),
+        rename: () => rename(id), 'delete-folder': () => deleteFolder(id) }[act.dataset.act]();
+    }
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;   // the link opens in a new tab / window
+    const crumb = e.target.closest('[data-to]');
+    if (!card && !crumb) return;
+    e.preventDefault();
+    if (crumb) openFolder(crumb.dataset.to);
+    else if (card.dataset.folder) showFolder(card.dataset.folder);
+    else openBook(card.dataset.id, 1, true);
+  });
+  $('#shelf').addEventListener('keydown', (e) => {
+    const input = e.target.closest('[data-rename-input]');
+    if (!input) return;
+    if (e.key === 'Enter') { e.preventDefault(); finishRename(input, true); }
+    if (e.key === 'Escape') finishRename(input, false);
+  });
+  $('#shelf').addEventListener('focusout', (e) => { if (state.renaming && e.target.closest('[data-rename-input]')) finishRename(e.target, true); });
+  document.addEventListener('keydown', (e) => {
+    if (state.book || document.querySelector('dialog[open], .menu') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // e.code: the same keys on an Arabic keyboard
+    const run = { KeyN: () => bookDialog(), KeyF: newFolder, Slash: () => $('#q').focus() }[e.code];
+    if (run) { e.preventDefault(); run(); }
+  });
+  $('#q').addEventListener('input', renderShelf);
+  $('#view').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
+  $('#sort').value = state.sort;
+  $('#sort').addEventListener('change', (e) => { state.sort = e.target.value; store.set('sort', state.sort); renderShelf(); });
+  $('#new-folder').addEventListener('click', newFolder);
   $('#new-book').addEventListener('click', () => bookDialog());
 
+  // ---- drag a book or a folder onto a folder (or onto a folder in the path, to take it out)
+  let dragged = null;
+  function endDrag() {
+    dragged = null;
+    document.body.classList.remove('moving');
+    document.querySelectorAll('.drop-on').forEach((x) => x.classList.remove('drop-on'));
+  }
+  // The folder under the mouse that takes what is dragged: {el, to}.
+  function dropTarget(e) {
+    const el = dragged && e.target.closest('.folder, [data-to]');
+    if (!el) return null;
+    const to = el.dataset.folder || el.dataset.to || '';
+    return folderOf(dragged) && isInside(to, dragged) ? null : { el, to };
+  }
+  $('#shelf').addEventListener('dragstart', (e) => {
+    const card = e.target.closest && e.target.closest('[data-id], [data-folder]');
+    if (!card) return;
+    dragged = card.dataset.id || card.dataset.folder;
+    e.dataTransfer.setData('application/x-devtools-book', dragged);
+    e.dataTransfer.effectAllowed = 'move';
+    document.body.classList.add('moving');
+    closeMenu();
+  });
+  $('#shelf').addEventListener('dragend', endDrag);
+  $('#shelf').addEventListener('dragover', (e) => {
+    const t = dropTarget(e);
+    document.querySelectorAll('.drop-on').forEach((x) => { if (!t || x !== t.el) x.classList.remove('drop-on'); });
+    if (!t) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    t.el.classList.add('drop-on');
+  });
+  $('#shelf').addEventListener('drop', (e) => {
+    const t = dropTarget(e), id = dragged;
+    if (!t) return;
+    e.preventDefault();
+    endDrag();
+    moveTo(id, t.to);
+  });
+
+  // The Folder field of the book dialog.
+  function folderOptions(selected) {
+    const opts = state.folders.map((f) => ({ id: f.id, label: pathName(f.id) })).sort((a, b) => collator.compare(a.label, b.label));
+    return '<option value="">No folder</option>'
+      + opts.map((o) => `<option value="${esc(o.id)}"${o.id === selected ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
+  }
+
   // New book, or rename / recolour one.
-  function bookDialog(book) {
+  function bookDialog(book, folder = openFolderHere()) {
     const dlg = $('#book-dialog'), form = $('#book-form');
     let color = book ? book.color : state.colors[Math.floor(Math.random() * state.colors.length)] || '#b45309';
     let direction = book ? book.direction : store.get('direction', 'ltr');
     $('#book-dialog-title').textContent = book ? 'Edit book' : 'New book';
     form.name.value = book ? book.name : '';
+    $('#book-folder').innerHTML = folderOptions(book ? book.folder : folder);
     const paint = () => {
       $('#cover-colors').innerHTML = state.colors.map((c) => `<button type="button" class="${c === color ? 'on' : ''}" style="--c:${c}" data-color="${c}" title="Cover colour"></button>`).join('');
       document.querySelectorAll('#directions button').forEach((b) => b.classList.toggle('on', b.dataset.direction === direction));
@@ -131,15 +486,16 @@
       e.preventDefault();
       const name = form.name.value.trim();
       if (!name) return;
+      const inFolder = form.folder.value || null;
       dlg.close();
       if (book) {
-        await call('api/book-update', { id: book.id, name, color, direction });
-        if (state.book && state.book.id === book.id) { Object.assign(state.book, { name, color, direction }); showCrumb(); render(); }
+        await call('api/book-update', { id: book.id, name, color, direction, folder: inFolder });
+        if (state.book && state.book.id === book.id) { Object.assign(state.book, { name, color, direction, folder: inFolder }); showCrumb(); render(); }
         else loadShelf();
       } else {
         store.set('direction', direction);   // the next new book starts from the same side
-        const r = await call('api/book-create', { name, color, direction });
-        openBook(r.id);
+        const r = await call('api/book-create', { name, color, direction, folder: inFolder });
+        openBook(r.id, 1, true);
       }
     };
     dlg.showModal();
@@ -147,9 +503,11 @@
   }
 
   // ---------------------------------------------------------------- open book
-  async function openBook(id, pageNo) {
+  // push: a new entry in the browser's history, so Back returns to the shelf.
+  async function openBook(id, pageNo, push) {
     try { state.book = await call('api/book?id=' + encodeURIComponent(id)); }
     catch (e) { toast(e.message); return showShelf(); }
+    if (push) history.pushState(null, '', `?book=${encodeURIComponent(id)}`);
     state.book.pages.forEach((p) => { p._undo = []; });
     const index = Math.max(0, Math.min(state.book.pages.length - 1, (pageNo || 1) - 1));
     $('#shelf').hidden = true;
@@ -169,9 +527,23 @@
     $('#crumb').hidden = true;
     $('#shelf').hidden = false;
     status('');
-    history.replaceState(null, '', location.pathname);
-    loadShelf();
+    $('.brand').href = './';
+    const url = shelfUrl(openFolderHere());
+    if (url !== './' + location.search) history.replaceState(null, '', url);
+    loadShelf().catch((e) => toast(e.message));
   }
+
+  // Back / forward: between folders, and between a book and the shelf.
+  window.addEventListener('popstate', async () => {
+    const q = new URLSearchParams(location.search);
+    closeMenu();
+    if (state.book) await flush();
+    if (q.get('book')) return openBook(q.get('book'), parseInt(q.get('page'), 10) || 1);
+    state.folder = q.get('folder') || null;
+    state.renaming = null;
+    if (state.folder) state.view = 'folders';
+    if (state.book) showShelf(); else renderShelf();
+  });
 
   function showCrumb() {
     const c = $('#crumb');
@@ -180,6 +552,7 @@
     c.title = 'Rename this book';
     c.dir = 'auto';
     document.title = `${state.book.name} · Book`;
+    $('.brand').href = shelfUrl(state.book.folder);   // back to its folder
   }
   $('#crumb').addEventListener('click', () => bookDialog(state.book));
 
@@ -766,11 +1139,13 @@
 
   function flush(keepalive) {
     if (!state.book) return;
-    for (const [id, t] of state.timers) {
+    const saves = [];
+    for (const [id, t] of [...state.timers]) {
       clearTimeout(t);
       const page = state.book.pages.find((p) => p.id === id);
-      if (page) save(page, keepalive);
+      if (page) saves.push(save(page, keepalive));
     }
+    return Promise.all(saves);
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(true); });
   window.addEventListener('pagehide', () => flush(true));
@@ -865,6 +1240,12 @@
     clear: '<svg viewBox="0 0 24 24"><path d="M8 20h12M5 15l7-9 7 6-6 8H9z"/></svg>',
     del: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>',
     shape: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="8" height="8" rx="1.5"/><circle cx="16.5" cy="16.5" r="3.5"/></svg>',
+    prev: '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
+    edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
+    folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+    move: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h5M13 10.5l2.5 2.5-2.5 2.5"/></svg>',
+    book: '<svg viewBox="0 0 24 24"><path d="M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 3v18"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
     add: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
     front: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" fill="currentColor" fill-opacity=".3"/><path d="M15 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h4"/></svg>',
@@ -880,7 +1261,7 @@
     m.setAttribute('role', 'menu');
     m.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : it.head
       ? `<div class="menu-head">${esc(it.head)}</div>`
-      : `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}"${it.disabled ? ' disabled' : ''}>${it.icon || ''}<span>${esc(it.label)}</span></button>`).join('');
+      : `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : it.on ? 'on' : ''}"${it.disabled ? ' disabled' : ''}>${it.icon || ''}<span dir="auto">${esc(it.label)}</span>${it.on ? ICONS.check : ''}</button>`).join('');
     document.body.append(m);
     const r = m.getBoundingClientRect();
     m.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';

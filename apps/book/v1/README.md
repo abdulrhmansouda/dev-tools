@@ -11,6 +11,17 @@ Notebooks with real pages: write line by line on ruled paper, draw by hand, and 
 - Click a cover to open the book; hover it to **edit** (name, side, colour) or **delete** it (with all its pages). A book that opens from the right has its spine on the right.
 - A cover shows how many pages the book has, how many are written, and when you last wrote in it.
 
+### Folders
+
+They work like the folders of [Excalidraw](../../excalidraw/v1/README.md) and [Workflows](../../workflows/v1/README.md), and a folder can also hold folders (*Study / DB*).
+
+- **New folder** (`f`) makes one in the open folder and lets you type its name right away. **New book** (`n`) goes in the open folder.
+- **Folders / All books** switches between the folders and every book in one list (each with its folder's name). Sort by last written, created, name or pages; search (`/`) looks in every folder under the open one. The view and the order are remembered.
+- **Drag** a book or a folder onto a folder to move it, or onto a name in the path to take it out. **Move to a folder** (on the card, or in the right-click menu) does the same. Both have an **Undo**.
+- **Right-click** a book, a folder or an empty spot for everything else. Shift + right-click keeps the browser's own menu.
+- Deleting a folder keeps what it holds: its books and folders move up one level.
+- `?folder=<id>` links straight to a folder; the browser's Back goes back through folders and from a book to its shelf.
+
 ## Pages
 
 - An open book shows two pages side by side (one on a narrow screen). Turn with the arrows, `←` `→` or `PageUp` `PageDown`.
@@ -39,7 +50,8 @@ Notebooks with real pages: write line by line on ruled paper, draw by hand, and 
 
 | Table | What |
 |---|---|
-| `books` | name, cover colour, direction (`ltr` opens from the left, `rtl` from the right), created / updated, shelf order |
+| `books` | name, cover colour, direction (`ltr` opens from the left, `rtl` from the right), its folder (`group_id`), created / updated, shelf order |
+| `book_groups` | the folders: name, the folder it is in (`parent`), created |
 | `pages` | book, page number, the written text, the hand drawing (JSON strokes in page units 600 x 840), created, **written** (first content), **updated** |
 | `shapes` | page, position and size on the page, the Excalidraw elements (JSON) and their SVG |
 
@@ -47,8 +59,10 @@ Notebooks with real pages: write line by line on ruled paper, draw by hand, and 
 
 | Route | What |
 |---|---|
-| `GET books` | the shelf |
-| `POST book-create {name, color, direction}` / `book-update {id, name?, color?, direction?}` / `book-delete {id}` | books |
+| `GET books` | the shelf: books (`folder`: its folder id) and folders |
+| `POST book-create {name, color, direction, folder?}` / `book-update {id, name?, color?, direction?, folder?}` / `book-delete {id}` | books |
+| `POST move {ids, folder}` | puts books in a folder (`""` = no folder) |
+| `POST folder-create {name, parent?}` / `folder-rename {id, name}` / `folder-move {id, parent}` / `folder-delete {id}` | folders |
 | `GET book?id` | one book with all its pages |
 | `POST page-add {book, after?, before?}` / `page-delete {id}` | pages |
 | `POST page-save {id, text, strokes, shapes}` | the whole content of a page; sets `written` the first time and `updated` on every change |

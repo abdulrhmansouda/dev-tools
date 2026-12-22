@@ -55,8 +55,31 @@
   <main class="shelf" id="shelf">
     <div class="shelf-head">
       <h1>My books</h1>
-      <button class="btn primary" id="new-book"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New book</button>
+      <div class="seg" id="view" role="group" aria-label="Show" title="Show folders, or every book in one list">
+        <button data-view="folders"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Folders</button>
+        <button data-view="all"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg>All books</button>
+      </div>
+      <label class="sort" title="Order of the books and folders">
+        <svg viewBox="0 0 24 24"><path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/></svg>
+        <select id="sort" aria-label="Order">
+          <option value="updated-desc">Last written</option>
+          <option value="updated-asc">Written longest ago</option>
+          <option value="created-desc">Newest created</option>
+          <option value="created-asc">Oldest created</option>
+          <option value="name-asc">Name A → Z</option>
+          <option value="name-desc">Name Z → A</option>
+          <option value="size-desc">Most pages</option>
+        </select>
+      </label>
+      <span class="spacer"></span>
+      <label class="search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input id="q" type="search" placeholder="Search books…" aria-label="Search books" spellcheck="false" dir="auto">
+      </label>
+      <button class="btn" id="new-folder" title="New folder (f)"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg>New folder</button>
+      <button class="btn primary" id="new-book" title="New book (n)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New book</button>
     </div>
+    <nav class="crumbs" id="crumbs" aria-label="Folder" hidden></nav>
     <div class="covers" id="covers"></div>
   </main>
 
@@ -104,6 +127,7 @@
           <button type="button" data-direction="rtl" title="Page 1 on the right, pages turn to the right (Arabic)">Right <small>عربي</small></button>
         </div>
       </div>
+      <label class="field">Folder<select name="folder" id="book-folder"></select></label>
       <div class="cover-colors" id="cover-colors"></div>
       <div class="dialog-actions">
         <button type="button" class="btn" value="cancel" id="book-cancel">Cancel</button>
@@ -124,6 +148,8 @@
     <h3>Books</h3>
     <ul>
       <li><b>New book</b>: give it a name, the side it opens from (<b>Left</b> like English, <b>Right</b> like Arabic) and a cover colour. Click a cover to open it; hover a cover to edit or delete it.</li>
+      <li><b>New book</b> (<kbd>n</kbd>), <b>New folder</b> (<kbd>f</kbd>), search with <kbd>/</kbd>.</li>
+      <li>Drag a book onto a folder to move it (onto <b>My books</b> in the path to take it out); right-click a book or a folder for everything else. A folder can hold folders too. Deleting a folder keeps what it holds: it moves up one level.</li>
       <li>Turn pages with the arrows or <kbd>←</kbd> <kbd>→</kbd> (a book that opens from the right turns the other way). <b>+ Page</b> adds one; going past the last page adds one too.</li>
       <li>Each page shows when you first wrote on it, and when you last changed it.</li>
       <li><b>Right-click a page</b>: add a page on its left or right, draw or insert a shape, empty the page or delete it. Shift + right-click gives the browser's own menu (copy, paste).</li>

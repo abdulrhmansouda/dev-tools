@@ -1,13 +1,19 @@
 """Book API, mounted under /book/api/.
 
 Notebooks with pages you write on line by line, draw on by hand, and place Excalidraw shapes on.
-Everything is in apps/book/data/app.db (tables books, pages, shapes; see migrations/0001_init.sql).
+Everything is in apps/book/data/app.db (tables books, book_groups, pages, shapes; see migrations/).
 
-    GET  books                      the shelf: every book with its page count and last writing time
-    POST book-create {name, color, direction}
+    GET  books                      the shelf: every book with its page count, last writing time and folder, and every folder
+    POST book-create {name, color, direction, folder?}
                                     a new book with its first page; direction ltr (opens from the left) or rtl
-    POST book-update {id, name?, color?, direction?}
+    POST book-update {id, name?, color?, direction?, folder?}
+                                    folder: a folder id, or "" / null for no folder
     POST book-delete {id}           the book and all its pages
+    POST move {ids, folder}         puts books in a folder ("" = no folder)
+    POST folder-create {name, parent?}
+    POST folder-rename {id, name}
+    POST folder-move {id, parent}   into another folder ("" = the top); never into itself
+    POST folder-delete {id}         the folder only: its books and folders move up to its parent
     GET  book?id                    one book with all its pages (text, strokes, shapes)
     POST page-add {book, after?, before?}
                                     a new empty page: at the end, or right after / before a page
@@ -55,6 +61,13 @@ def book_row(con, book_id):
     return dict(row)
 
 
+def book_dict(row):
+    """A book as the page sees it: `folder` is its folder's id (the column is group_id), None outside any folder."""
+    book = dict(row)
+    book["folder"] = book.pop("group_id")
+    return book
+
+
 def page_dict(con, row):
     page = dict(row)
     page["strokes"] = json.loads(page["strokes"] or "[]")
@@ -73,13 +86,14 @@ def books(req, query):
                    MAX(p.updated) AS last_written
             FROM books b LEFT JOIN pages p ON p.book_id = b.id
             GROUP BY b.id ORDER BY b.position, b.created"""))
-    req.send_json({"books": out, "colors": COLORS})
+        folders = core.rows(con.execute("SELECT * FROM book_groups ORDER BY name COLLATE NOCASE, created"))
+    req.send_json({"books": [book_dict(b) for b in out], "folders": folders, "colors": COLORS})
 
 
 def book(req, query):
     book_id = query.get("id", [""])[0]
     with core.db(__file__) as con:
-        b = book_row(con, book_id)
+        b = book_dict(book_row(con, book_id))
         b["pages"] = [page_dict(con, r) for r in con.execute("SELECT * FROM pages WHERE book_id = ? ORDER BY position", (book_id,))]
     req.send_json(b)
 
@@ -91,8 +105,9 @@ def book_create(req, query):
     book_id = new_id()
     with core.db(__file__, write=True) as con:
         position = con.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM books").fetchone()[0]
-        con.execute("INSERT INTO books (id, name, color, direction, created, updated, position) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (book_id, clean_name(body.get("name")), clean_color(body.get("color")), clean_direction(body.get("direction")), now, now, position))
+        con.execute("INSERT INTO books (id, name, color, direction, group_id, created, updated, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (book_id, clean_name(body.get("name")), clean_color(body.get("color")), clean_direction(body.get("direction")),
+                     folder_value(con, body.get("folder")), now, now, position))
         con.execute("INSERT INTO pages (id, book_id, position, created) VALUES (?, ?, 1, ?)", (new_id(), book_id, now))
     req.send_json({"id": book_id})
 
@@ -104,7 +119,9 @@ def book_update(req, query):
         name = clean_name(body["name"]) if "name" in body else b["name"]
         color = clean_color(body["color"]) if "color" in body else b["color"]
         direction = clean_direction(body["direction"]) if "direction" in body else b["direction"]
-        con.execute("UPDATE books SET name = ?, color = ?, direction = ?, updated = ? WHERE id = ?", (name, color, direction, time.time(), b["id"]))
+        folder = folder_value(con, body["folder"]) if "folder" in body else b["group_id"]
+        con.execute("UPDATE books SET name = ?, color = ?, direction = ?, group_id = ?, updated = ? WHERE id = ?",
+                    (name, color, direction, folder, time.time(), b["id"]))
     req.send_json({"ok": True})
 
 
@@ -114,6 +131,71 @@ def book_delete(req, query):
             raise core.HttpError("unknown book", 404)
     req.send_json({"ok": True})
 
+
+def move_to_folder(req, query):
+    body = req.json_body()
+    ids = body.get("ids")
+    if not isinstance(ids, list) or not ids:
+        raise core.HttpError("ids must be a list of book ids")
+    with core.db(__file__, write=True) as con:
+        folder = folder_value(con, body.get("folder"))
+        for book_id in ids:
+            con.execute("UPDATE books SET group_id = ? WHERE id = ?", (folder, book_row(con, book_id)["id"]))
+    req.send_json({"ok": True, "folder": folder})
+
+
+# ---------------------------------------------------------------- folders (table book_groups)
+def folder_row(con, folder_id):
+    row = con.execute("SELECT * FROM book_groups WHERE id = ?", (folder_id,)).fetchone()
+    if not row:
+        raise core.HttpError("folder not found", 404)
+    return dict(row)
+
+
+def folder_value(con, value):
+    """The folder a book or folder goes in: a folder id that exists, or None (no folder)."""
+    return folder_row(con, value)["id"] if value else None
+
+
+def folder_create(req, query):
+    body = req.json_body()
+    with core.db(__file__, write=True) as con:
+        folder = {"id": new_id(), "name": clean_name(body.get("name"), "New folder"),
+                  "parent": folder_value(con, body.get("parent")), "created": time.time()}
+        con.execute("INSERT INTO book_groups (id, name, parent, created) VALUES (:id, :name, :parent, :created)", folder)
+    req.send_json(folder)
+
+
+def folder_rename(req, query):
+    body = req.json_body()
+    with core.db(__file__, write=True) as con:
+        folder = folder_row(con, body.get("id"))
+        folder["name"] = clean_name(body.get("name"), folder["name"])
+        con.execute("UPDATE book_groups SET name = ? WHERE id = ?", (folder["name"], folder["id"]))
+    req.send_json(folder)
+
+
+def folder_move(req, query):
+    body = req.json_body()
+    with core.db(__file__, write=True) as con:
+        folder = folder_row(con, body.get("id"))
+        folder["parent"] = up = folder_value(con, body.get("parent"))
+        while up:  # walking up from the new parent must never reach this folder, or it would hold itself
+            if up == folder["id"]:
+                raise core.HttpError("a folder cannot go inside itself or one of its own folders")
+            up = folder_row(con, up)["parent"]
+        con.execute("UPDATE book_groups SET parent = ? WHERE id = ?", (folder["parent"], folder["id"]))
+    req.send_json(folder)
+
+
+def folder_delete(req, query):
+    with core.db(__file__, write=True) as con:
+        folder = folder_row(con, req.json_body().get("id"))
+        # Nothing is lost: what the folder held moves up one level.
+        con.execute("UPDATE books SET group_id = ? WHERE group_id = ?", (folder["parent"], folder["id"]))
+        con.execute("UPDATE book_groups SET parent = ? WHERE parent = ?", (folder["parent"], folder["id"]))
+        con.execute("DELETE FROM book_groups WHERE id = ?", (folder["id"],))
+    req.send_json({"ok": True})
 
 
 # ---------------------------------------------------------------- pages
@@ -225,6 +307,11 @@ ROUTES = {
     "book-create": book_create,
     "book-update": book_update,
     "book-delete": book_delete,
+    "move": move_to_folder,
+    "folder-create": folder_create,
+    "folder-rename": folder_rename,
+    "folder-move": folder_move,
+    "folder-delete": folder_delete,
     "page-add": page_add,
     "page-save": page_save,
     "page-delete": page_delete,
